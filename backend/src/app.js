@@ -5,6 +5,9 @@ const { notFound, errorHandler } = require('./middleware/errorHandler');
 const { createReadinessService } = require('./services/readinessService');
 const { createHealthController } = require('./controllers/healthController');
 const healthRoutes = require('./routes/health');
+const { createScreeningAgent } = require('./agents/screeningAgent');
+const { createScreeningController } = require('./controllers/screeningController');
+const screeningRoutes = require('./routes/screening');
 
 function createApp({ env, gemini }) {
   const app = express();
@@ -14,6 +17,7 @@ function createApp({ env, gemini }) {
   app.use(express.json({ limit: '100kb' }));
 
   app.use('/api/health', healthRoutes(createHealthController(createReadinessService(gemini))));
+  app.use('/api', screeningRoutes(createScreeningController(createScreeningAgent({ env, gemini }))));
 
   app.use(notFound);
   app.use(errorHandler);

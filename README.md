@@ -2,7 +2,7 @@
 
 Autonomous HR copilot and candidate screener. React, Express, MongoDB and Gemini.
 
-**Status:** backend foundation only. The screening agent, HR copilot and the two user views are not built yet.
+**Status:** backend foundation and candidate screening API. The HR copilot and the two user views are not built yet.
 
 ## Setup
 
@@ -25,6 +25,7 @@ The API runs on http://localhost:5000 and the web app on http://localhost:5173.
 | `npm run seed` | Add missing starter records. Safe to repeat: leave balances are never reset |
 | `npm test` | Unit tests, plus integration tests against the `peoplepulse_test` database |
 | `npm run test:ai` | Live Gemini tests (uses API quota) |
+| `npm --prefix backend run eval:screening` | Score synthetic candidates with real Gemini calls (uses API quota) |
 | `npm run build` | Build the web app |
 | `npm run verify:mongo` | Check MongoDB connectivity and transactions |
 | `npm run verify:gemini` | Check Gemini generation, function calling and embeddings |
@@ -35,10 +36,13 @@ The API runs on http://localhost:5000 and the web app on http://localhost:5173.
 |---|---|
 | `GET /api/health` | The API process is running |
 | `GET /api/health/readiness` | MongoDB and Gemini status; 503 if either is unavailable |
+| `POST /api/screen-candidate` | Screen a resume. Body: `jobDescription`, `resumeText`, `candidateEmail` |
 
 Readiness reports the last known Gemini status and when it was checked. When that is out of date it looks up model metadata, which never generates content.
 
 ## Limitations
 
+- Screening results are advice for a recruiter. Interview invitations are saved drafts; nothing is sent.
+- Personal details are removed from resumes by pattern matching, which can miss unusual formats.
 - The employee selector is for demonstration, not authentication. The API listens on localhost only.
 - If Node has only loopback DNS servers, the API uses public DNS (8.8.8.8, 1.1.1.1) for its own process.

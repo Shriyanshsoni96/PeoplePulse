@@ -1,0 +1,21 @@
+{
+  "name": "peoplepulse",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install",
+    "dev": "concurrently -k -n api,web \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
+    "seed": "npm --prefix backend run seed",
+    "test": "npm --prefix backend test",
+    "test:ai": "npm --prefix backend run test:ai",
+    "build": "npm --prefix frontend run build",
+    "verify:mongo": "npm --prefix backend run verify:mongo",
+    "verify:gemini": "npm --prefix backend run verify:gemini"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  }
+}

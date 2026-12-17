@@ -21,7 +21,9 @@ const EnvSchema = z.object({
   GEMINI_EMBEDDING_DIMENSIONS: z.coerce.number().int().min(128).max(3072),
   // The assignment fixes the agent loop at five steps.
   MAX_AGENT_STEPS: z.coerce.number().pipe(z.literal(5)),
+  // AI_TIMEOUT_MS limits a whole workflow; AI_ATTEMPT_TIMEOUT_MS limits one provider attempt.
   AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(30000),
+  AI_ATTEMPT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(12000),
 });
 
 function parseEnv(source) {

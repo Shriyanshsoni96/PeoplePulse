@@ -8,6 +8,8 @@ const { chunkPolicy } = require('../src/services/policyIndex');
 const { createToolSession, functionDeclarations } = require('../src/tools/hrToolRegistry');
 const { HrCopilotRequest, ApplyLeaveRequestArguments } = require('../src/schemas/hrCopilot');
 const { POLICY_DOCS } = require('../src/data/mockHrData');
+const { HrEscalation } = require('../src/models');
+const { isStartDateStated } = require('../src/utils/statedDate');
 
 const today = '2026-12-16';
 const regular = { onProbation: false, leaveBalance: { CL: 3, EL: 10 } };
@@ -87,4 +89,30 @@ test('tools: only the four registered tools exist, and bad calls never execute',
   assert.match(await reason('getEmployeeLeaveBalance', { employeeId: 'EMP-102' }), /^FORBIDDEN/);
   assert.match(await reason('applyLeaveRequest', { employeeId: 'EMP-102', leaveType: 'CL', days: 1, startDate: '2030-01-01' }), /^FORBIDDEN/);
   assert.deepEqual(invoked, []);
+});
+
+test('escalation: a failed save is reported as an outcome, and an unknown one is not called a failure', async (t) => {
+  const context = { employeeId: 'EMP-101', run: { record() {}, toolInvoked() {}, startTimer: () => () => 0, traceId: 't' }, traceId: 't' };
+  const call = { name: 'escalateToHrPartner', args: { employeeId: 'EMP-101', topic: 'Pay', summary: 'Pay discrepancy.' } };
+  t.mock.method(HrEscalation, 'create', async () => { throw new Error('simulated write failure'); });
+  for (const [lookup, status] of [[async () => null, 'FAILED'], [async () => { throw new Error('simulated outage'); }, 'UNCONFIRMED']]) {
+    t.mock.method(HrEscalation, 'findOne', () => ({ lean: lookup }));
+    const session = createToolSession(context);
+    await session.execute(call);
+    assert.deepEqual(session.actions.map(({ type, success, status: got }) => [type, success, got]), [['ESCALATION', false, status]]);
+  }
+});
+
+test('start date: counts only when the conversation states it', () => {
+  const stated = (message, ...previous) => isStartDateStated('2026-12-31', { message, history: previous.map((content) => ({ content })) });
+  for (const message of ['from 2026-12-31', 'from 31 Dec', 'on the 31st', 'December 31', '31/12', 'tomorrow', 'next Monday', 'in 2 weeks']) {
+    assert.ok(stated(message), message);
+  }
+  for (const message of ['Apply for 2 days of casual leave.', 'May I take 2 days?', 'I may 2 days', '2-3 days please', '2 marketing days off', 'Yes, go ahead']) {
+    assert.ok(!stated(message), message);
+  }
+  // Accepting an offer works only for the day that was offered.
+  assert.ok(stated('Yes, go ahead', 'ask', 'Shall I submit 2 days from December 31, 2026?'));
+  assert.ok(!stated('Yes, go ahead', 'ask', 'Shall I submit 2 days from 2026-12-30?'));
+  assert.ok(!stated('Apply for 2 more days', 'from 31 Dec', 'Approved.', 'thanks', 'You are welcome.'));
 });

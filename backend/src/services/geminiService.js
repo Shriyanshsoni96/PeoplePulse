@@ -55,14 +55,17 @@ function createGeminiService(env, client = new GoogleGenAI({ apiKey: env.GEMINI_
   };
 
   // Single path for every provider call. AI_TIMEOUT_MS covers all attempts and delays
-  // together; a workflow making several calls can pass an earlier `deadline`.
+  // together; a workflow making several calls can pass an earlier `deadline`. One hung
+  // attempt is cut off after AI_ATTEMPT_TIMEOUT_MS. Only the provider call is retried:
+  // tools run outside this function, so a retry can never repeat a saved action.
   async function callProvider(operation, model, send, deadline = Infinity) {
     try {
       const result = await withRetry(send, {
         deadline: Math.min(deadline, Date.now() + env.AI_TIMEOUT_MS),
+        attemptTimeoutMs: env.AI_ATTEMPT_TIMEOUT_MS,
         isTransient,
-        onRetry: ({ attempt, delayMs, error }) =>
-          logger.warn('ai_retry', { operation, model, attempt, delayMs, providerStatus: error.status ?? null }),
+        onRetry: ({ attempt, delayMs, timedOut, error }) =>
+          logger.warn('ai_retry', { operation, model, attempt, delayMs, timedOut, providerStatus: error.status ?? null }),
       });
       recordStatus(operation);
       return result;

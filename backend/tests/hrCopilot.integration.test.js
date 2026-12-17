@@ -13,6 +13,9 @@ const { indexPolicies } = require('../src/services/policyIndex');
 const { applyLeaveRequest } = require('../src/tools/leaveTools');
 const { escalateToHrPartner } = require('../src/tools/escalateToHrPartner');
 const { createApp } = require('../src/app');
+const { createGeminiService } = require('../src/services/geminiService');
+const { createHrCopilotAgent } = require('../src/agents/hrCopilotAgent');
+const { runWorkflow } = require('../src/services/workflowRun');
 const { AppError } = require('../src/utils/errors');
 const { companyToday, addDays } = require('../src/utils/dates');
 const { Employee, LeaveRequest, HrEscalation, Conversation, WorkflowLog, PolicyChunk, PolicyDocument } = require('../src/models');
@@ -71,7 +74,7 @@ async function chat(turns, body = {}) {
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/hr-copilot`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ employeeId: 'EMP-101', message: 'Please help', ...body }),
+    body: JSON.stringify({ employeeId: 'EMP-101', message: `Please help from ${inDays(10)}`, ...body }),
   });
   const json = await response.json();
   traceIds.push(json.traceId);
@@ -165,6 +168,14 @@ test('leave: if the record cannot be saved, the deduction is rolled back', async
   assert.deepEqual(await balance('EMP-101'), { CL: 3, EL: 10 });
 });
 
+test('agent: a start date invented by the model is not submitted', async () => {
+  const { body } = await chat([calls(leaveCall()), says('When should it start?')], { message: 'Apply for 2 days of casual leave.' });
+  assert.deepEqual(body.actions, []);
+  assert.ok(body.executionTrace.some((event) => event.status === 'REJECTED' && event.summary === 'NEEDS_START_DATE'));
+  assert.deepEqual(await balance('EMP-101'), { CL: 3, EL: 10 });
+  assert.equal(await LeaveRequest.countDocuments({ employeeId: 'EMP-101' }), 0);
+});
+
 test('escalation: repeated calls in one request create one ticket', async () => {
   const context = { employeeId: 'EMP-101', traceId: newTrace() };
   const results = await Promise.all(['a', 'b', 'c'].map((topic) => escalateToHrPartner({ topic, summary: 's' }, context)));
@@ -237,6 +248,37 @@ test('agent: a model failure is an error, unless a request was already decided',
   assert.equal(refused.body.status, 'INCOMPLETE');
   assert.match(refused.body.response, /was not approved. Casual Leave cannot exceed two .* 2 days of CL .* 1 day of EL/);
   assert.equal((await WorkflowLog.findOne({ traceId: refused.body.traceId }).lean()).errorCode, 'AI_TIMEOUT');
+});
+
+test('agent: retrying a hung model call never repeats a saved leave request', async () => {
+  // The real Gemini service with a stand-in client: the call after the tool hangs once.
+  const fastEnv = { ...env, AI_ATTEMPT_TIMEOUT_MS: 100 };
+  const args = { employeeId: 'EMP-101', leaveType: 'CL', days: 1, startDate: inDays(30) };
+  const reply = (parts) => ({ candidates: [{ content: { role: 'model', parts } }] });
+  let providerCalls = 0;
+  const client = {
+    models: {
+      generateContent: ({ config }) => {
+        providerCalls += 1;
+        if (providerCalls === 1) return Promise.resolve(reply([{ functionCall: { id: 'a', name: 'applyLeaveRequest', args } }]));
+        if (providerCalls === 3) return Promise.resolve(reply([{ text: 'Approved.' }]));
+        return new Promise((_, reject) => {
+          const keepAlive = setTimeout(() => {}, 5000);
+          config.abortSignal.onabort = () => {
+            clearTimeout(keepAlive);
+            reject(config.abortSignal.reason);
+          };
+        });
+      },
+    },
+  };
+  const assist = createHrCopilotAgent({ env: fastEnv, gemini: createGeminiService(fastEnv, client) });
+  const { result, status, metrics } = await runWorkflow({ workflow: 'HR_COPILOT', traceId: newTrace() }, (run) =>
+    assist(run, { employeeId: 'EMP-101', message: `One day from ${args.startDate} please` }),
+  );
+  assert.deepEqual([status, providerCalls, metrics.generationCalls, result.actions.length], ['COMPLETED', 3, 2, 1]);
+  assert.equal((await balance('EMP-101')).CL, 2);
+  assert.equal(await LeaveRequest.countDocuments({ employeeId: 'EMP-101' }), 1);
 });
 
 test('agent: a failed policy search is reported to the model, not invented', async () => {

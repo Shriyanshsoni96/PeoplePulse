@@ -19,3 +19,6 @@ coverage/
 # Operating system
 .DS_Store
 Thumbs.db
+
+# Browser test output
+.playwright-mcp/

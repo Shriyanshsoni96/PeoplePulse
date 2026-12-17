@@ -1,7 +1,10 @@
 const { z } = require('zod');
 
-const HrCopilotRequest = z.object({
+const EmployeeParams = z.object({
   employeeId: z.string().trim().regex(/^EMP-\d{3,6}$/, 'must look like EMP-101'),
+});
+
+const HrCopilotRequest = EmployeeParams.extend({
   message: z.string().trim().min(1).max(2000),
   conversationId: z.string().trim().min(1).max(100).nullish(),
 });
@@ -29,6 +32,7 @@ const EscalateToHrPartnerArguments = z.object({
 });
 
 module.exports = {
+  EmployeeParams,
   HrCopilotRequest,
   SearchHrPoliciesArguments,
   GetEmployeeLeaveBalanceArguments,

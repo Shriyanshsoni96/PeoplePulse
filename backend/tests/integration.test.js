@@ -106,6 +106,25 @@ test('GET /api/health/readiness verifies MongoDB and Gemini without generating',
   assert.equal(again.data.ai.checkedAt, body.data.ai.checkedAt);
 });
 
+test('GET /api/employees lists people, and only the detail view has balances', async () => {
+  const get = async (path) => {
+    const response = await fetch(`${baseUrl}/api/employees${path}`);
+    return { status: response.status, body: await response.json() };
+  };
+  const list = await get('');
+  assert.deepEqual(list.body.data.find((employee) => employee.employeeId === 'EMP-102'), {
+    employeeId: 'EMP-102', name: 'Meera Nair', role: 'Product Analyst', department: 'Product',
+  });
+  const detail = await get('/EMP-102');
+  assert.deepEqual(detail.body.data, {
+    employeeId: 'EMP-102', name: 'Meera Nair', role: 'Product Analyst', department: 'Product',
+    onProbation: true, leaveBalance: { CL: 2, EL: 0 },
+  });
+  const unknown = await get('/EMP-999');
+  assert.deepEqual([unknown.status, unknown.body.error.code], [404, 'EMPLOYEE_NOT_FOUND']);
+  assert.equal((await get('/nonsense')).status, 400);
+});
+
 test('errors use the standard safe format', async () => {
   const post = (body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
   for (const [options, status, code] of [

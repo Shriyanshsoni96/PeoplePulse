@@ -12,10 +12,12 @@ const MAX_CALLS_PER_STEP = 4;
 const describeLeave = ({ days, leaveType, startDate }) => `${days} ${days === 1 ? 'day' : 'days'} of ${leaveType} from ${startDate}`;
 
 function describeAction(action) {
-  if (action.type === 'ESCALATION') return `Your matter was saved as HR ticket ${action.ticketId}.`;
+  const reason = action.reason?.replace(/^[A-Z_]+: /, '');
+  if (action.type === 'ESCALATION') return action.success ? `Your matter was saved as HR ticket ${action.ticketId}.` : reason;
   const request = `Your request for ${describeLeave(action)}`;
   if (action.success) return `${request} was approved (${action.requestId}).`;
-  const refusal = `${request} was not approved. ${action.reason.replace(/^[A-Z_]+: /, '')}`;
+  if (action.status === 'UNCONFIRMED') return `${request}: ${reason}`;
+  const refusal = `${request} was not approved. ${reason}`;
   if (!action.suggestedAlternative) return refusal;
   return `${refusal} You could ask for ${action.suggestedAlternative.map(describeLeave).join(' and ')} instead.`;
 }
@@ -137,7 +139,7 @@ function createHrCopilotAgent({ env, gemini }) {
     if (!(await Employee.exists({ employeeId }))) throw new AppError(404, 'EMPLOYEE_NOT_FOUND', 'The employee was not found.');
     const history = await loadHistory({ conversationId, employeeId });
 
-    const session = createToolSession({ env, gemini, run, deadline, employeeId, traceId: run.traceId });
+    const session = createToolSession({ env, gemini, run, deadline, employeeId, traceId: run.traceId, message, history });
     const contents = [...history, { role: 'user', content: message }].map(({ role, content }) => ({
       role: role === 'assistant' ? 'model' : 'user',
       parts: [{ text: content }],

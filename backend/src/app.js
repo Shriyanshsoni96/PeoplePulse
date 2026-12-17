@@ -11,6 +11,7 @@ const screeningRoutes = require('./routes/screening');
 const { createHrCopilotAgent } = require('./agents/hrCopilotAgent');
 const { createHrCopilotController } = require('./controllers/hrCopilotController');
 const hrCopilotRoutes = require('./routes/hrCopilot');
+const employeeRoutes = require('./routes/employees');
 
 function createApp({ env, gemini }) {
   const app = express();
@@ -20,6 +21,7 @@ function createApp({ env, gemini }) {
   app.use(express.json({ limit: '100kb' }));
 
   app.use('/api/health', healthRoutes(createHealthController(createReadinessService(gemini))));
+  app.use('/api/employees', employeeRoutes);
   app.use('/api', screeningRoutes(createScreeningController(createScreeningAgent({ env, gemini }))));
   app.use('/api', hrCopilotRoutes(createHrCopilotController(createHrCopilotAgent({ env, gemini }))));
 

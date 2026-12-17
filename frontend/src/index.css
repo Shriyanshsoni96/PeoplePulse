@@ -1,1 +1,67 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+@import '@fontsource-variable/schibsted-grotesk';
+
+@theme {
+  --font-sans: 'Schibsted Grotesk Variable', 'Segoe UI', system-ui, sans-serif;
+
+  --color-navy: #16213c;
+  --color-navy-soft: #26345a;
+  --color-ink: #1b2439;
+  --color-muted: #566079;
+  --color-line: #d9dde7;
+  --color-page: #f3f5f9;
+  --color-sunken: #eaedf4;
+  --color-accent: #4650c8;
+  --color-accent-dark: #3640ab;
+  --color-accent-soft: #eceefb;
+
+  --color-good: #1c7048;
+  --color-good-soft: #e3f3ea;
+  --color-warn: #865200;
+  --color-warn-soft: #fcf0d8;
+  --color-bad: #ad2b22;
+  --color-bad-soft: #fbe9e7;
+}
+
+@layer base {
+  body {
+    background: var(--color-page);
+    color: var(--color-ink);
+    font-size: 0.9375rem;
+    line-height: 1.55;
+  }
+  h1,
+  h2,
+  h3 {
+    line-height: 1.25;
+    font-weight: 650;
+    text-wrap: balance;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #b4bccd transparent;
+  }
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

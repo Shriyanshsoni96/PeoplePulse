@@ -85,7 +85,7 @@ async function applyLeaveRequest({ leaveType, days, startDate }, { employeeId, t
     }
     return lookup
       ? failure('DATABASE_ERROR: Leave transaction could not be completed. No leave was deducted.')
-      : failure('DATABASE_ERROR: The outcome could not be confirmed. Check the leave balance before trying again.');
+      : failure('DATABASE_ERROR: The outcome could not be confirmed. Check the leave balance before trying again.', { status: 'UNCONFIRMED' });
   }
 }
 

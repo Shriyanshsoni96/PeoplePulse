@@ -4,6 +4,7 @@ const { searchPolicies } = require('../services/policyIndex');
 const { getEmployeeLeaveBalance, applyLeaveRequest } = require('./leaveTools');
 const { escalateToHrPartner } = require('./escalateToHrPartner');
 const { AppError } = require('../utils/errors');
+const { isStartDateStated } = require('../utils/statedDate');
 const logger = require('../utils/logger');
 
 const TOOLS = {
@@ -56,6 +57,7 @@ const functionDeclarations = Object.entries(TOOLS).map(([name, { description, sc
 }));
 
 const failure = (reason) => ({ success: false, reason });
+const NEEDS_START_DATE = 'NEEDS_START_DATE';
 const reasonCode = (result) => result.reason.split(':')[0];
 
 // Executes tool calls for one request. `context.employeeId` comes from the validated
@@ -86,6 +88,10 @@ function createToolSession(context) {
     // Stops the model from swapping a refused request for one nobody asked for.
     if (tool.sideEffect === 'LEAVE_REQUEST' && leaveRejected) {
       return failure('BLOCKED: A leave request was already refused. Ask the employee before submitting a different one.');
+    }
+    // The model sometimes invents a start date, despite its instructions.
+    if (tool.sideEffect === 'LEAVE_REQUEST' && !isStartDateStated(parsed.data.startDate, context)) {
+      return failure(`${NEEDS_START_DATE}: Nothing was submitted, because the employee has not given a start date. Ask for it, or ask them to confirm a specific date.`);
     }
     run.toolInvoked(name);
     const result = await tool.execute(parsed.data, context);
@@ -122,7 +128,7 @@ function createToolSession(context) {
       const violation = reasonCode(result) === 'POLICY_VIOLATION';
       run.record(violation ? 'TOOL_EXECUTED' : 'TOOL_FAILED', {
         name: label,
-        status: violation ? 'REJECTED' : 'FAILED',
+        status: violation || reasonCode(result) === NEEDS_START_DATE ? 'REJECTED' : 'FAILED',
         durationMs: elapsed(),
         summary: violation ? result.reason : reasonCode(result),
       });

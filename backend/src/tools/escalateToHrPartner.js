@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const { HrEscalation } = require('../models');
+const logger = require('../utils/logger');
 
 const saved = (ticket) => ({
   success: true,
@@ -15,9 +16,12 @@ async function escalateToHrPartner({ topic, summary }, { employeeId, traceId }) 
     return saved(await HrEscalation.create({ ticketId, employeeId, topic, summary, status: 'ESCALATED', traceId }));
   } catch (error) {
     // Covers a repeated call, and a write whose confirmation was lost.
-    const existing = await HrEscalation.findOne({ traceId, employeeId }).lean().catch(() => null);
-    if (existing) return saved(existing);
-    throw error;
+    const lookup = await HrEscalation.findOne({ traceId, employeeId }).lean().then((ticket) => ({ ticket }), () => null);
+    if (lookup?.ticket) return saved(lookup.ticket);
+    logger.error('escalation_not_saved', { traceId, cause: error.name });
+    return lookup
+      ? { success: false, status: 'FAILED', reason: 'DATABASE_ERROR: The HR ticket could not be saved. Contact HR directly.' }
+      : { success: false, status: 'UNCONFIRMED', reason: 'DATABASE_ERROR: It could not be confirmed whether the HR ticket was saved. Contact HR directly.' };
   }
 }
 

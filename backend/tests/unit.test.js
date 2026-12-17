@@ -30,6 +30,7 @@ const serviceWith = (methods) => createGeminiService(parseEnv(validEnv), { model
 test('env: applies defaults, and agent models fall back independently', () => {
   const env = parseEnv({ ...validEnv, GEMINI_ATS_MODEL: 'ats-model', GEMINI_HR_MODEL: '' });
   assert.equal(env.PORT, 5000);
+  assert.deepEqual([env.AI_ATTEMPT_TIMEOUT_MS, env.AI_TIMEOUT_MS], [12000, 30000]);
   assert.equal(env.GEMINI_ATS_MODEL, 'ats-model');
   assert.equal(env.GEMINI_HR_MODEL, 'base-model');
 });
@@ -101,6 +102,31 @@ test('retry: never exceeds the deadline, even when an attempt hangs', async () =
   await assert.rejects(withRetry(hanging, { deadline: Date.now() + 100, isTransient: () => false }), { name: 'TimeoutError' });
   clearTimeout(keepAlive);
   assert.ok(Date.now() - startedAt < 1000);
+});
+
+test('retry: a hung attempt is abandoned and retried within the deadline', async () => {
+  const hang = (signal) =>
+    new Promise((_, reject) => {
+      const keepAlive = setTimeout(() => {}, 5000);
+      signal.onabort = () => {
+        clearTimeout(keepAlive);
+        reject(signal.reason);
+      };
+    });
+  const options = { attemptTimeoutMs: 60, baseDelayMs: 10, isTransient: () => false };
+
+  let calls = 0;
+  const hangsOnce = (signal) => {
+    calls += 1;
+    return calls === 1 ? hang(signal) : Promise.resolve('ok');
+  };
+  const retries = [];
+  const result = await withRetry(hangsOnce, { ...options, deadline: Date.now() + 2000, onRetry: (retry) => retries.push(retry.timedOut) });
+  assert.deepEqual([result, calls, retries], ['ok', 2, [true]]);
+
+  const startedAt = Date.now();
+  await assert.rejects(withRetry(hang, { ...options, deadline: startedAt + 150 }), { name: 'TimeoutError' });
+  assert.ok(Date.now() - startedAt < 400, 'the overall deadline must still hold');
 });
 
 test('gemini: rejects output that breaks the schema, keeping reported usage', async () => {

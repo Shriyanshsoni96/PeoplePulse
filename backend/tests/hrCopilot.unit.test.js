@@ -9,7 +9,8 @@ const { createToolSession, functionDeclarations } = require('../src/tools/hrTool
 const { HrCopilotRequest, ApplyLeaveRequestArguments } = require('../src/schemas/hrCopilot');
 const { POLICY_DOCS } = require('../src/data/mockHrData');
 const { HrEscalation } = require('../src/models');
-const { isStartDateStated } = require('../src/utils/statedDate');
+const { resolveDay } = require('../src/utils/statedDate');
+const { findUnstatedDetail } = require('../src/utils/statedLeave');
 
 const today = '2026-12-16';
 const regular = { onProbation: false, leaveBalance: { CL: 3, EL: 10 } };
@@ -103,16 +104,57 @@ test('escalation: a failed save is reported as an outcome, and an unknown one is
   }
 });
 
-test('start date: counts only when the conversation states it', () => {
-  const stated = (message, ...previous) => isStartDateStated('2026-12-31', { message, history: previous.map((content) => ({ content })) });
-  for (const message of ['from 2026-12-31', 'from 31 Dec', 'on the 31st', 'December 31', '31/12', 'tomorrow', 'next Monday', 'in 2 weeks']) {
-    assert.ok(stated(message), message);
+test('start date: phrases resolve to one day, or to none when unclear', () => {
+  const thursday = '2026-12-17';
+  const clear = {
+    'from 2026-12-31': '2026-12-31', '31 Dec': '2026-12-31', 'December 31st, 2026': '2026-12-31', '31/12': '2026-12-31',
+    'on the 5th': '2027-01-05', '3 March': '2027-03-03', tomorrow: '2026-12-18', 'the day after tomorrow': '2026-12-19',
+    'next Monday': '2026-12-21', 'next Friday, 25 December': '2026-12-25', 'in 2 weeks': '2026-12-31', '2 days from tomorrow': '2026-12-18',
+    '31 Dec to 2 Jan': '2026-12-31', '29-31 December': '2026-12-29',
+  };
+  for (const [text, day] of Object.entries(clear)) assert.deepEqual(resolveDay(text, thursday), { mentioned: true, day }, text);
+  const unclear = [
+    '05/01', 'next Friday', 'next week', 'in January', '31 Dec or 2 Jan', 'not tomorrow, Monday', 'Monday 31 December', '31 Feb',
+    '5 December', '2 days from today', 'two weeks from Monday',
+  ];
+  for (const text of unclear) assert.deepEqual(resolveDay(text, thursday), { mentioned: true, day: null }, text);
+  for (const text of ['Apply for 2 days of casual leave.', 'May I take 2 days?', '2-3 days please', 'Yes, go ahead']) {
+    assert.equal(resolveDay(text, thursday).mentioned, false, text);
   }
-  for (const message of ['Apply for 2 days of casual leave.', 'May I take 2 days?', 'I may 2 days', '2-3 days please', '2 marketing days off', 'Yes, go ahead']) {
-    assert.ok(!stated(message), message);
-  }
-  // Accepting an offer works only for the day that was offered.
-  assert.ok(stated('Yes, go ahead', 'ask', 'Shall I submit 2 days from December 31, 2026?'));
-  assert.ok(!stated('Yes, go ahead', 'ask', 'Shall I submit 2 days from 2026-12-30?'));
-  assert.ok(!stated('Apply for 2 more days', 'from 31 Dec', 'Approved.', 'thanks', 'You are welcome.'));
+});
+
+test('leave details: every part of a request must come from the employee', () => {
+  const thursday = '2026-12-17';
+  const casual = { leaveType: 'CL', days: 2, startDate: '2026-12-31' };
+  const earned = { leaveType: 'EL', days: 1, startDate: '2027-01-02' };
+  const missing = (message, request, [asked, replied, offer, day = thursday] = []) =>
+    findUnstatedDetail(
+      { ...casual, ...request },
+      { message, today: thursday, history: asked ? [{ content: asked, day }, { content: replied, day, offer }] : [] },
+    )?.split(/ \(|,/)[0] ?? null;
+
+  assert.equal(missing('2 days of casual leave from 31 December'), null);
+  assert.equal(missing('Casual leave tomorrow', { days: 1, startDate: '2026-12-18' }), null);
+  assert.equal(missing('I need 2 days off from 31 December'), 'leave type');
+  assert.equal(missing('Casual leave from 31 December', { days: 1 }), 'number of days');
+  assert.equal(missing('2-3 days of casual leave from 31 December'), 'number of days');
+  assert.equal(missing('Apply for 2 days of casual leave'), 'start date');
+  assert.equal(missing('2 days of casual leave from 30 December'), 'start date');
+
+  // Details can be collected over two messages.
+  assert.equal(missing('From 31 December', {}, ['2 days of casual leave', 'From which date?']), null);
+  assert.equal(missing('2', {}, ['Casual leave from 31 December', 'How many days?']), null);
+  assert.equal(missing('2 days', {}, ['Casual leave from tomorrow', 'How many days?', undefined, '2026-12-30']), null); // "tomorrow" as written then
+  // The history disagrees: only a clear yes confirms what the copilot proposed.
+  const changed = ['2 days of casual leave from 30 December', 'Casual leave from 31 December?'];
+  assert.equal(missing('2 days', {}, changed), 'start date');
+  assert.equal(missing('Yes please', {}, changed), null);
+  assert.equal(missing('Yes', {}, ['2 days of casual leave', 'From 31 December or 2 January?']), 'start date');
+
+  // An offer is accepted as it was made, or not at all.
+  const split = ['3 days of casual leave from 31 December', '2 days of CL from 2026-12-31, then 1 day of EL from 2027-01-02?', [casual, earned]];
+  assert.equal(missing('Yes, go ahead', {}, split), null);
+  assert.equal(missing('Yes, go ahead', earned, split), null);
+  assert.ok(missing('Yes, go ahead', { ...earned, days: 2 }, split));
+  assert.ok(missing('Yes, go ahead', { startDate: '2027-01-02' }, split));
 });

@@ -20,7 +20,8 @@ const { AppError } = require('../src/utils/errors');
 const { companyToday, addDays } = require('../src/utils/dates');
 const { Employee, LeaveRequest, HrEscalation, Conversation, WorkflowLog, PolicyChunk, PolicyDocument } = require('../src/models');
 
-const env = loadEnv();
+// Stand-in vectors carry this model name, so real searches and indexing ignore them.
+const env = { ...loadEnv(), GEMINI_EMBEDDING_MODEL: 'stand-in' };
 const employeeIds = Object.keys(EMPLOYEES);
 const inDays = (count) => addDays(companyToday(), count);
 const traceIds = [];
@@ -37,6 +38,7 @@ let script; // the stand-in's turns; the last one repeats
 let modelCalls;
 let embeddingCalls = 0;
 let server;
+let realChunks; // the genuine policy index, put back afterwards
 
 const usage = { promptTokens: 10, completionTokens: 5, thoughtTokens: null };
 const says = (text) => () => ({ content: { role: 'model', parts: [{ text }] }, text, functionCalls: [], usage });
@@ -51,6 +53,7 @@ const leaveCall = (overrides) => ({
   id: 'c1', name: 'applyLeaveRequest',
   args: { employeeId: 'EMP-101', leaveType: 'CL', days: 2, startDate: inDays(10), ...overrides },
 });
+const asksFor = (days) => ({ message: `${days} ${days === 1 ? 'day' : 'days'} of casual leave from ${inDays(10)}` });
 const escalateCall = (topic = 'Pay') => ({
   id: 'c2', name: 'escalateToHrPartner', args: { employeeId: 'EMP-101', topic, summary: 'Reported a pay discrepancy.' },
 });
@@ -74,7 +77,7 @@ async function chat(turns, body = {}) {
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/hr-copilot`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ employeeId: 'EMP-101', message: `Please help from ${inDays(10)}`, ...body }),
+    body: JSON.stringify({ employeeId: 'EMP-101', message: `2 days of casual leave from ${inDays(10)}`, ...body }),
   });
   const json = await response.json();
   traceIds.push(json.traceId);
@@ -89,6 +92,7 @@ async function cleanUp() {
 test.before(async () => {
   await connectDatabase({ uri: env.MONGODB_URI, dbName: 'peoplepulse_test' });
   await seedDatabase();
+  realChunks = await PolicyChunk.find({ embeddingModel: { $ne: env.GEMINI_EMBEDDING_MODEL } }).lean();
   server = http.createServer(createApp({ env, gemini }));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -96,7 +100,8 @@ test.before(async () => {
 test.beforeEach(cleanUp);
 test.after(async () => {
   await cleanUp();
-  await PolicyChunk.deleteMany({}); // stand-in vectors must not outlive these tests
+  await PolicyChunk.deleteMany({});
+  if (realChunks.length) await PolicyChunk.insertMany(realChunks);
   for (const model of [HrEscalation, WorkflowLog]) await model.deleteMany({ traceId: { $in: traceIds } });
   await Conversation.deleteMany({ 'messages.traceId': { $in: traceIds } });
   server.close();
@@ -171,9 +176,32 @@ test('leave: if the record cannot be saved, the deduction is rolled back', async
 test('agent: a start date invented by the model is not submitted', async () => {
   const { body } = await chat([calls(leaveCall()), says('When should it start?')], { message: 'Apply for 2 days of casual leave.' });
   assert.deepEqual(body.actions, []);
-  assert.ok(body.executionTrace.some((event) => event.status === 'REJECTED' && event.summary === 'NEEDS_START_DATE'));
+  assert.ok(body.executionTrace.some((event) => event.status === 'REJECTED' && event.summary === 'NEEDS_DETAILS'));
   assert.deepEqual(await balance('EMP-101'), { CL: 3, EL: 10 });
   assert.equal(await LeaveRequest.countDocuments({ employeeId: 'EMP-101' }), 0);
+});
+
+test('agent: a start date the model misread is not submitted, even on a second try', async () => {
+  const { body } = await chat([calls(leaveCall({ startDate: inDays(11) })), calls(leaveCall()), says('Please confirm the date.')]);
+  assert.deepEqual(body.actions, []);
+  assert.match(modelCalls[1].contents.at(-1).parts[0].functionResponse.response.reason, /^NEEDS_DETAILS.*start date/);
+  assert.deepEqual(await balance('EMP-101'), { CL: 3, EL: 10 });
+  assert.equal(await LeaveRequest.countDocuments({ employeeId: 'EMP-101' }), 0);
+});
+
+test('agent: only the alternative that was offered can be accepted with a plain yes', async () => {
+  const offered = await chat([calls(leaveCall({ days: 3 })), says('Shall I split it?')], asksFor(3));
+  const { conversationId } = offered.body;
+  const [casual, earned] = offered.body.actions[0].suggestedAlternative;
+  const accept = (...parts) => chat([calls(...parts.map((part) => leaveCall(part))), says('Done.')], { message: 'Yes, go ahead', conversationId });
+
+  const wrong = await accept({ ...casual, startDate: inDays(12) });
+  assert.deepEqual(wrong.body.actions, []);
+  // The offer stands only until the next reply, so it has to be made again.
+  await chat([calls(leaveCall({ days: 3 })), says('Shall I split it?')], { ...asksFor(3), conversationId });
+  const right = await accept(casual, earned);
+  assert.deepEqual(right.body.actions.map((action) => action.success), [true, true]);
+  assert.deepEqual(await balance('EMP-101'), { CL: 1, EL: 9 });
 });
 
 test('escalation: repeated calls in one request create one ticket', async () => {
@@ -207,13 +235,13 @@ test('agent: a full exchange returns results to the model and is logged', async 
 });
 
 test('agent: a refused request cannot be swapped for another, nor repeated', async () => {
-  const { body } = await chat([calls(leaveCall({ days: 3 }), leaveCall({ days: 2 })), calls(leaveCall({ days: 3 })), says('Refused.')]);
+  const { body } = await chat([calls(leaveCall({ days: 3 }), leaveCall({ days: 2 })), calls(leaveCall({ days: 3 })), says('Refused.')], asksFor(3));
   assert.equal(body.actions.length, 1);
   assert.equal(body.actions[0].suggestedAlternative.length, 2);
   assert.match(modelCalls[1].contents.at(-1).parts[1].functionResponse.response.reason, /^BLOCKED/);
   assert.deepEqual(await balance('EMP-101'), { CL: 3, EL: 10 });
 
-  await chat([calls(leaveCall({ days: 1 }), leaveCall({ days: 1 })), calls(leaveCall({ days: 1 })), says('Done.')]);
+  await chat([calls(leaveCall({ days: 1 }), leaveCall({ days: 1 })), calls(leaveCall({ days: 1 })), says('Done.')], asksFor(1));
   assert.equal((await balance('EMP-101')).CL, 2);
 });
 
@@ -225,7 +253,7 @@ test('agent: the model cannot act for another employee', async () => {
 });
 
 test('agent: stops after five model calls and says what was done', async () => {
-  const { status, body } = await chat([calls(leaveCall({ days: 1 })), calls({ id: 'b', name: 'getEmployeeLeaveBalance', args: { employeeId: 'EMP-101' } })]);
+  const { status, body } = await chat([calls(leaveCall({ days: 1 })), calls({ id: 'b', name: 'getEmployeeLeaveBalance', args: { employeeId: 'EMP-101' } })], asksFor(1));
   assert.equal(status, 200);
   assert.equal(modelCalls.length, 5);
   assert.equal(modelCalls[4].toolMode, 'NONE');
@@ -238,13 +266,13 @@ test('agent: a model failure is an error, unless a request was already decided',
   const early = await chat([fails('AI_TIMEOUT')]);
   assert.deepEqual([early.status, early.body.error.code], [502, 'AI_TIMEOUT']);
 
-  const late = await chat([calls(leaveCall({ days: 1 })), fails('AI_UNAVAILABLE')]);
+  const late = await chat([calls(leaveCall({ days: 1 })), fails('AI_UNAVAILABLE')], asksFor(1));
   assert.equal(late.status, 200);
   assert.equal(late.body.status, 'INCOMPLETE');
   assert.match(late.body.response, /was approved/);
   assert.equal((await balance('EMP-101')).CL, 2);
 
-  const refused = await chat([calls(leaveCall({ days: 3, startDate: inDays(20) })), fails('AI_TIMEOUT')]);
+  const refused = await chat([calls(leaveCall({ days: 3, startDate: inDays(20) })), fails('AI_TIMEOUT')], { message: `3 days of casual leave from ${inDays(20)}` });
   assert.equal(refused.body.status, 'INCOMPLETE');
   assert.match(refused.body.response, /was not approved. Casual Leave cannot exceed two .* 2 days of CL .* 1 day of EL/);
   assert.equal((await WorkflowLog.findOne({ traceId: refused.body.traceId }).lean()).errorCode, 'AI_TIMEOUT');
@@ -274,7 +302,7 @@ test('agent: retrying a hung model call never repeats a saved leave request', as
   };
   const assist = createHrCopilotAgent({ env: fastEnv, gemini: createGeminiService(fastEnv, client) });
   const { result, status, metrics } = await runWorkflow({ workflow: 'HR_COPILOT', traceId: newTrace() }, (run) =>
-    assist(run, { employeeId: 'EMP-101', message: `One day from ${args.startDate} please` }),
+    assist(run, { employeeId: 'EMP-101', message: `One day of casual leave from ${args.startDate} please` }),
   );
   assert.deepEqual([status, providerCalls, metrics.generationCalls, result.actions.length], ['COMPLETED', 3, 2, 1]);
   assert.equal((await balance('EMP-101')).CL, 2);

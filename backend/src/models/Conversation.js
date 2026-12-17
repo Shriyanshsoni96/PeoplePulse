@@ -7,6 +7,8 @@ const messageSchema = new Schema(
     content: text,
     traceId: text,
     createdAt: { type: Date, default: Date.now },
+    // The alternative leave the server suggested, if any, so that accepting it can be checked.
+    offer: { type: [{ _id: false, leaveType: String, days: Number, startDate: String }], default: undefined },
   },
   { _id: false },
 );

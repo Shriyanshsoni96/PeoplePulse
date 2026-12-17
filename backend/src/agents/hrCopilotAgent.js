@@ -120,6 +120,7 @@ function createHrCopilotAgent({ env, gemini }) {
         traceId: run.traceId,
         // The details of a sensitive matter belong in the HR ticket, not the chat history.
         userText: ticket ? '[Sensitive matter, escalated to HR]' : message,
+        offer: actions.find((action) => action.suggestedAlternative)?.suggestedAlternative,
         assistantText: ticket ? `A sensitive matter was saved as HR ticket ${ticket.ticketId}.` : response,
       });
       run.record('DATABASE_OPERATION_COMPLETED', { name: 'conversations', durationMs: elapsed(), summary: 'Saved the conversation.' });
@@ -139,12 +140,13 @@ function createHrCopilotAgent({ env, gemini }) {
     if (!(await Employee.exists({ employeeId }))) throw new AppError(404, 'EMPLOYEE_NOT_FOUND', 'The employee was not found.');
     const history = await loadHistory({ conversationId, employeeId });
 
-    const session = createToolSession({ env, gemini, run, deadline, employeeId, traceId: run.traceId, message, history });
+    const today = companyToday();
+    const session = createToolSession({ env, gemini, run, deadline, employeeId, traceId: run.traceId, message, history, today });
     const contents = [...history, { role: 'user', content: message }].map(({ role, content }) => ({
       role: role === 'assistant' ? 'model' : 'user',
       parts: [{ text: content }],
     }));
-    const systemInstruction = buildHrSystemPrompt({ employeeId, today: companyToday() });
+    const systemInstruction = buildHrSystemPrompt({ employeeId, today });
 
     const reply = await produceReply({ run, session, contents, systemInstruction, deadline });
     const { response, citations } = verifyCitations(reply, session.policies);

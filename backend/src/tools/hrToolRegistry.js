@@ -4,7 +4,7 @@ const { searchPolicies } = require('../services/policyIndex');
 const { getEmployeeLeaveBalance, applyLeaveRequest } = require('./leaveTools');
 const { escalateToHrPartner } = require('./escalateToHrPartner');
 const { AppError } = require('../utils/errors');
-const { isStartDateStated } = require('../utils/statedDate');
+const { findUnstatedDetail } = require('../utils/statedLeave');
 const logger = require('../utils/logger');
 
 const TOOLS = {
@@ -57,7 +57,7 @@ const functionDeclarations = Object.entries(TOOLS).map(([name, { description, sc
 }));
 
 const failure = (reason) => ({ success: false, reason });
-const NEEDS_START_DATE = 'NEEDS_START_DATE';
+const NEEDS_DETAILS = 'NEEDS_DETAILS';
 const reasonCode = (result) => result.reason.split(':')[0];
 
 // Executes tool calls for one request. `context.employeeId` comes from the validated
@@ -68,6 +68,7 @@ function createToolSession(context) {
   const policies = new Map(); // documentId -> retrieved excerpt
   const sideEffectResults = new Map(); // call signature -> result
   let leaveRejected = false;
+  let unclearDetail = null;
 
   async function runTool(name, tool, args) {
     const parsed = tool.schema.safeParse(args ?? {});
@@ -89,9 +90,15 @@ function createToolSession(context) {
     if (tool.sideEffect === 'LEAVE_REQUEST' && leaveRejected) {
       return failure('BLOCKED: A leave request was already refused. Ask the employee before submitting a different one.');
     }
-    // The model sometimes invents a start date, despite its instructions.
-    if (tool.sideEffect === 'LEAVE_REQUEST' && !isStartDateStated(parsed.data.startDate, context)) {
-      return failure(`${NEEDS_START_DATE}: Nothing was submitted, because the employee has not given a start date. Ask for it, or ask them to confirm a specific date.`);
+    if (tool.sideEffect === 'LEAVE_REQUEST') {
+      // Once the model's version differs from the employee's words, only the employee can
+      // settle it, so a second guess in the same turn is not accepted either.
+      unclearDetail ??= findUnstatedDetail(parsed.data, context);
+      if (unclearDetail) {
+        return failure(
+          `${NEEDS_DETAILS}: This was not submitted, because the employee has not clearly given the ${unclearDetail}. Ask for that, for one leave request at a time. Do not suggest that a policy refused it.`,
+        );
+      }
     }
     run.toolInvoked(name);
     const result = await tool.execute(parsed.data, context);
@@ -128,7 +135,7 @@ function createToolSession(context) {
       const violation = reasonCode(result) === 'POLICY_VIOLATION';
       run.record(violation ? 'TOOL_EXECUTED' : 'TOOL_FAILED', {
         name: label,
-        status: violation || reasonCode(result) === NEEDS_START_DATE ? 'REJECTED' : 'FAILED',
+        status: violation || reasonCode(result) === NEEDS_DETAILS ? 'REJECTED' : 'FAILED',
         durationMs: elapsed(),
         summary: violation ? result.reason : reasonCode(result),
       });

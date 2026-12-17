@@ -3,18 +3,16 @@
 // Usage: node scripts/evaluateCopilot.js [scenario]
 const http = require('node:http');
 const { once } = require('node:events');
-const mongoose = require('mongoose');
 const { loadEnv } = require('../src/config/env');
 const { connectDatabase, disconnectDatabase } = require('../src/config/database');
 const { createGeminiService } = require('../src/services/geminiService');
-const { indexPolicies, searchPolicies } = require('../src/services/policyIndex');
+const { searchPolicies } = require('../src/services/policyIndex');
 const { createApp } = require('../src/app');
-const { seedDatabase } = require('../src/data/seed');
-const { EMPLOYEES } = require('../src/data/mockHrData');
 const { companyToday, addDays } = require('../src/utils/dates');
 const { Employee, LeaveRequest, HrEscalation, WorkflowLog } = require('../src/models');
 
-const TEST_DB = 'peoplepulse_test';
+const { TEST_DB, resetLeave, prepareTestDatabase } = require('./testDatabase');
+
 const startDate = addDays(companyToday(), 14);
 
 const unchanged = ({ before, after }) => JSON.stringify(before) === JSON.stringify(after);
@@ -107,22 +105,13 @@ const SCENARIOS = {
   },
 };
 
-async function resetTestData() {
-  if (mongoose.connection.db.databaseName !== TEST_DB) throw new Error('Refusing to reset data outside the test database');
-  for (const { id, leaveBalance } of Object.values(EMPLOYEES)) {
-    await Employee.updateOne({ employeeId: id }, { $set: { leaveBalance } });
-    await LeaveRequest.deleteMany({ employeeId: id });
-  }
-}
-
 const balanceOf = async (employeeId) => (await Employee.findOne({ employeeId }).lean()).leaveBalance;
 
 async function main() {
   const env = loadEnv();
   await connectDatabase({ uri: env.MONGODB_URI, dbName: TEST_DB });
   const gemini = createGeminiService(env);
-  await seedDatabase();
-  console.log(`RESULT index ${JSON.stringify(await indexPolicies({ env, gemini }))} again ${JSON.stringify(await indexPolicies({ env, gemini }))}`);
+  console.log(`RESULT index ${JSON.stringify(await prepareTestDatabase({ env, gemini }))}`);
 
   if (!process.argv[2]) {
     for (const query of ['Can I take earned leave while on probation?', 'Which days must I be in the office?', 'Can I claim my flight for an interview?', 'What is the paternity leave policy?', 'How do I reset my laptop password?']) {
@@ -138,7 +127,7 @@ async function main() {
 
   for (const [name, { employeeId, turns }] of Object.entries(SCENARIOS)) {
     if (process.argv[2] && process.argv[2] !== name) continue;
-    await resetTestData();
+    await resetLeave();
     let conversationId;
     for (const [index, { message, check }] of turns.entries()) {
       const before = await balanceOf(employeeId);

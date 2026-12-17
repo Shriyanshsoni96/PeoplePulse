@@ -11,6 +11,7 @@ const { EMPLOYEES, POLICY_DOCS } = require('../src/data/mockHrData');
 const { createGeminiService } = require('../src/services/geminiService');
 const { createApp } = require('../src/app');
 const models = require('../src/models');
+const { resetLeave } = require('../scripts/testDatabase');
 
 const TEST_DB = 'peoplepulse_test';
 const env = loadEnv();
@@ -34,6 +35,10 @@ test.before(async () => {
 test.after(async () => {
   server?.close();
   server?.closeAllConnections();
+  // These tests change the starter data, and the last one disconnects.
+  await connectDatabase({ uri: env.MONGODB_URI, dbName: TEST_DB });
+  await seedDatabase();
+  await resetLeave();
   await disconnectDatabase();
 });
 

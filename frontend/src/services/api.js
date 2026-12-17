@@ -1,4 +1,6 @@
-const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000/api';
+import { ensureAwake, getAccessCode, recordContact, setAccessDenied } from './connection.js';
+
+const BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000/api').replace(/\/+$/, '');
 
 const READ_TIMEOUT_MS = 15000;
 // The server stops AI work after 30 seconds and then saves its records.
@@ -25,15 +27,25 @@ export class ApiError extends Error {
   }
 }
 
+// Sent once and never repeated, because a request that failed may still have been carried out.
 async function request(path, { body, timeoutMs = READ_TIMEOUT_MS } = {}) {
+  if (!(await ensureAwake(BASE_URL))) {
+    throw new ApiError('The PeoplePulse server did not respond, so the request was not sent.', { code: 'SERVER_NOT_STARTED' });
+  }
+  const accessCode = getAccessCode();
   let response;
   let payload;
   try {
     response = await fetch(`${BASE_URL}${path}`, {
       signal: AbortSignal.timeout(timeoutMs),
-      ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      headers: {
+        ...(body && { 'Content-Type': 'application/json' }),
+        ...(accessCode && { 'X-Demo-Access-Code': accessCode }),
+      },
+      ...(body && { method: 'POST', body: JSON.stringify(body) }),
     });
     payload = await response.json();
+    recordContact();
   } catch (error) {
     const message =
       error.name === 'TimeoutError' ? 'The server did not answer in time.' : 'The connection to the PeoplePulse server failed.';
@@ -41,6 +53,7 @@ async function request(path, { body, timeoutMs = READ_TIMEOUT_MS } = {}) {
   }
   if (!response.ok || !payload.success) {
     const { code, message } = payload.error ?? {};
+    if (code === 'ACCESS_DENIED') setAccessDenied(true);
     throw new ApiError(MESSAGES[code] ?? message ?? 'The server returned an unexpected response.', {
       code,
       traceId: payload.traceId,

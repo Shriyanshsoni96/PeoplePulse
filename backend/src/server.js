@@ -6,8 +6,9 @@ const { createGeminiService } = require('./services/geminiService');
 const { createApp } = require('./app');
 const logger = require('./utils/logger');
 
-// Loopback only: the prototype has no real authentication.
-const HOST = '127.0.0.1';
+// Longer than a hosting proxy keeps idle connections, so that it never reuses one that
+// this server has just closed.
+const PROXY_KEEP_ALIVE_MS = 120000;
 
 async function start() {
   const env = loadEnv();
@@ -16,9 +17,13 @@ async function start() {
 
   const gemini = createGeminiService(env);
   const server = http.createServer(createApp({ env, gemini }));
-  server.listen(env.PORT, HOST);
+  if (env.HOSTED) {
+    server.keepAliveTimeout = PROXY_KEEP_ALIVE_MS;
+    server.headersTimeout = PROXY_KEEP_ALIVE_MS + 5000;
+  }
+  server.listen(env.PORT, env.HOST);
   await once(server, 'listening');
-  logger.info('server_started', { url: `http://${HOST}:${env.PORT}` });
+  logger.info('server_started', { url: `http://${env.HOST}:${env.PORT}` });
 
   // Not awaited: a provider outage should show up in readiness, not block startup.
   gemini.verifyConnection().then(

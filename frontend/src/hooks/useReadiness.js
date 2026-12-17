@@ -9,6 +9,8 @@ export function useReadiness() {
   useEffect(() => {
     let active = true;
     async function check() {
+      // A tab nobody is looking at should not keep a free hosted server awake.
+      if (document.hidden) return;
       let next = 'ready';
       try {
         await getReadiness();

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { FileSearch, MessagesSquare } from 'lucide-react';
 import { useReadiness } from '../../hooks/useReadiness.js';
+import { useConnection } from '../../services/connection.js';
 
 const NAVIGATION = [
   { route: 'recruiter', label: 'Recruiter Workspace', icon: FileSearch },
@@ -8,6 +9,7 @@ const NAVIGATION = [
 ];
 
 const CONNECTION = {
+  starting: ['bg-[#f0b429]', 'Starting the server'],
   checking: ['bg-[#9aa5c4]', 'Checking services'],
   ready: ['bg-[#4cc38a]', 'Connected'],
   'ai-down': ['bg-[#f0b429]', 'Gemini unavailable'],
@@ -16,7 +18,9 @@ const CONNECTION = {
 };
 
 function ConnectionStatus() {
-  const [dot, label] = CONNECTION[useReadiness()];
+  const readiness = useReadiness();
+  const { starting } = useConnection();
+  const [dot, label] = CONNECTION[starting ? 'starting' : readiness];
   return (
     <p role="status" className="flex items-center gap-2 text-sm text-[#d5dbeb]">
       <span aria-hidden="true" className={`size-2.5 rounded-full ${dot}`} />
@@ -25,7 +29,7 @@ function ConnectionStatus() {
   );
 }
 
-export default function AppShell({ route, children }) {
+export default function AppShell({ route, showNavigation, children }) {
   useEffect(() => {
     document.title = `${NAVIGATION.find((item) => item.route === route).label} | PeoplePulse`;
   }, [route]);
@@ -41,7 +45,7 @@ export default function AppShell({ route, children }) {
             <img src="/favicon.svg" alt="" className="size-7" />
             PeoplePulse
           </p>
-          <nav aria-label="Workspaces" className="order-last flex w-full gap-1 md:order-none md:w-auto">
+          <nav aria-label="Workspaces" hidden={!showNavigation} className="order-last flex w-full gap-1 md:order-none md:w-auto">
             {NAVIGATION.map(({ route: target, label, icon: Icon }) => (
               <a
                 key={target}
@@ -66,7 +70,7 @@ export default function AppShell({ route, children }) {
 
       <footer className="border-t border-line">
         <p className="mx-auto max-w-[84rem] px-4 py-3 text-sm text-muted sm:px-6">
-          Internal demonstration prototype. There is no sign-in, so use made-up data only.
+          Demonstration prototype with synthetic data. Do not enter details of real people.
         </p>
       </footer>
     </div>

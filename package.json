@@ -12,6 +12,8 @@
     "rehearse:reset": "npm --prefix backend run rehearse:reset",
     "seed": "npm --prefix backend run seed",
     "index:policies": "npm --prefix backend run index:policies",
+    "demo:init": "npm --prefix backend run demo:init",
+    "demo:reset": "npm --prefix backend run demo:reset",
     "test": "npm --prefix backend test",
     "test:ai": "npm --prefix backend run test:ai",
     "build": "npm --prefix frontend run build",

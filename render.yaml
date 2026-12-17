@@ -1,0 +1,45 @@
+# Render Blueprint for the API. Values marked "sync: false" are secrets or deployment
+# addresses: Render asks for them in its dashboard, and they must never be written here.
+services:
+  - type: web
+    name: peoplepulse-api
+    runtime: node
+    plan: free
+    # Cannot be changed later. Choose the region closest to the MongoDB Atlas cluster:
+    # oregon, ohio, virginia, frankfurt or singapore.
+    region: singapore
+    rootDir: backend
+    buildCommand: npm ci --omit=dev
+    startCommand: node src/server.js
+    healthCheckPath: /api/health
+    # Deploy by hand, so that a push never interrupts a demonstration.
+    autoDeployTrigger: 'off'
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_DB_NAME
+        value: peoplepulse_demo
+      - key: AI_DAILY_LIMIT
+        value: '50'
+      - key: AI_PROVIDER
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_EMBEDDING_MODEL
+        value: gemini-embedding-2
+      - key: GEMINI_EMBEDDING_DIMENSIONS
+        value: '768'
+      - key: MAX_AGENT_STEPS
+        value: '5'
+      - key: AI_TIMEOUT_MS
+        value: '30000'
+      - key: AI_ATTEMPT_TIMEOUT_MS
+        value: '12000'
+      - key: FRONTEND_URL
+        sync: false
+      - key: DEMO_ACCESS_CODE
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

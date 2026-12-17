@@ -36,7 +36,7 @@ export default function RecruiterView() {
     <>
       <h1 className="text-[1.75rem]">Screen a candidate</h1>
       <p className="mt-1 mb-6 max-w-prose text-muted">
-        Compare a resume with a job description. Skills count only when the resume shows how they were used.
+        Compare a resume with a job description. Skills count only when the resume shows how they were used. Use made-up candidates only.
       </p>
       <ScreeningForm
         form={form}

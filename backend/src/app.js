@@ -8,6 +8,9 @@ const healthRoutes = require('./routes/health');
 const { createScreeningAgent } = require('./agents/screeningAgent');
 const { createScreeningController } = require('./controllers/screeningController');
 const screeningRoutes = require('./routes/screening');
+const { createHrCopilotAgent } = require('./agents/hrCopilotAgent');
+const { createHrCopilotController } = require('./controllers/hrCopilotController');
+const hrCopilotRoutes = require('./routes/hrCopilot');
 
 function createApp({ env, gemini }) {
   const app = express();
@@ -18,6 +21,7 @@ function createApp({ env, gemini }) {
 
   app.use('/api/health', healthRoutes(createHealthController(createReadinessService(gemini))));
   app.use('/api', screeningRoutes(createScreeningController(createScreeningAgent({ env, gemini }))));
+  app.use('/api', hrCopilotRoutes(createHrCopilotController(createHrCopilotAgent({ env, gemini }))));
 
   app.use(notFound);
   app.use(errorHandler);

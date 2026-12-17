@@ -22,7 +22,10 @@ const workflowLogSchema = new Schema(
     // null means the provider did not report usage.
     promptTokens: optionalCount,
     completionTokens: optionalCount,
+    generationCalls: optionalCount,
+    embeddingCalls: optionalCount,
     toolsInvoked: [String],
+    citations: [String],
     executionTrace: [traceEventSchema],
     errorCode: { type: String, default: null },
   },

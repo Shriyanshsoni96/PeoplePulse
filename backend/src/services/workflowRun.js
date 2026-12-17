@@ -12,6 +12,10 @@ async function runWorkflow({ workflow, traceId }, work) {
   const executionTrace = [];
   const toolsInvoked = [];
   let usage = null;
+  let generationCalls = 0;
+  let embeddingCalls = 0;
+  let citations = [];
+  let outcome = { status: 'COMPLETED', errorCode: null };
 
   const run = {
     traceId,
@@ -23,8 +27,19 @@ async function runWorkflow({ workflow, traceId }, work) {
       return () => Math.round(performance.now() - from);
     },
     toolInvoked: (name) => toolsInvoked.push(name),
+    embeddingCalled: () => {
+      embeddingCalls += 1;
+    },
+    setCitations: (documentIds) => {
+      citations = documentIds;
+    },
+    // For work that ended early but still produced a usable result.
+    setStatus: (status, errorCode) => {
+      outcome = { status, errorCode };
+    },
     // Call once per generation attempt, including failed ones.
     addUsage(reported = {}) {
+      generationCalls += 1;
       const total = usage ?? { promptTokens: 0, completionTokens: 0, thoughtTokens: 0 };
       usage = {
         promptTokens: addCount(total.promptTokens, reported.promptTokens),
@@ -40,11 +55,13 @@ async function runWorkflow({ workflow, traceId }, work) {
       promptTokens: usage?.promptTokens ?? null,
       completionTokens: usage?.completionTokens ?? null,
       thoughtTokens: usage?.thoughtTokens ?? null,
+      generationCalls,
+      embeddingCalls,
     };
     const { thoughtTokens, ...telemetry } = metrics;
     logger.info('workflow', { traceId, workflow, ...telemetry, toolsInvoked, status, errorCode });
     try {
-      await WorkflowLog.create({ traceId, workflow, status, ...telemetry, toolsInvoked, executionTrace, errorCode });
+      await WorkflowLog.create({ traceId, workflow, status, ...telemetry, toolsInvoked, citations, executionTrace, errorCode });
     } catch (error) {
       // The outcome already happened; a lost log entry must not change it.
       logger.error('workflow_log_not_saved', { traceId, cause: error.name });
@@ -62,9 +79,9 @@ async function runWorkflow({ workflow, traceId }, work) {
     await finish('FAILED', code);
     throw error;
   }
-  run.record('WORKFLOW_COMPLETED', { name: workflow });
-  const metrics = await finish('COMPLETED');
-  return { result, executionTrace, metrics };
+  run.record('WORKFLOW_COMPLETED', { name: workflow, status: outcome.status === 'COMPLETED' ? 'SUCCESS' : outcome.status });
+  const metrics = await finish(outcome.status, outcome.errorCode);
+  return { result, executionTrace, metrics, status: outcome.status };
 }
 
 module.exports = { runWorkflow };

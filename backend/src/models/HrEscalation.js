@@ -8,7 +8,8 @@ const hrEscalationSchema = new Schema(
     topic: text,
     summary: text,
     status: { type: String, required: true, enum: ['ESCALATED'], default: 'ESCALATED' },
-    traceId: text,
+    // Unique: one request can never create two tickets.
+    traceId: { ...text, unique: true },
   },
   { timestamps: true },
 );

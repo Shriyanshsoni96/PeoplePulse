@@ -111,7 +111,14 @@ function createGeminiService(env, client = new GoogleGenAI({ apiKey: env.GEMINI_
   }
 
   // One model turn only. The caller owns the loop, so the SDK can never run tools itself.
-  async function generateWithTools({ model = env.GEMINI_MODEL, systemInstruction, contents, functionDeclarations, deadline }) {
+  async function generateWithTools({
+    model = env.GEMINI_MODEL,
+    systemInstruction,
+    contents,
+    functionDeclarations,
+    toolMode = 'AUTO',
+    deadline,
+  }) {
     const response = await callProvider(
       'generateWithTools',
       model,
@@ -122,6 +129,7 @@ function createGeminiService(env, client = new GoogleGenAI({ apiKey: env.GEMINI_
           config: {
             systemInstruction,
             tools: [{ functionDeclarations }],
+            toolConfig: { functionCallingConfig: { mode: toolMode } },
             automaticFunctionCalling: { disable: true },
             abortSignal,
           },
